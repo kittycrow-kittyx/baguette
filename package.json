@@ -1,6 +1,6 @@
 {
   "name": "@kitty-crow/baguette",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Kernel-independent ahead-of-time TypeScript-to-WebAssembly compiler.",

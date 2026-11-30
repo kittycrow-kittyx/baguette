@@ -5,7 +5,7 @@
       "name": "Bake",
       "repository": "kittycrow-kittyx/bake",
       "path": "bake",
-      "commit": "30f7c767584737bf001d2f99b7d303b809bb4f0f",
+      "commit": "9e323d67b08cdcf75cc82f6364c650a75a52ae0d",
       "relationship": "build",
       "direct": true,
       "updatePolicy": "pull-request"

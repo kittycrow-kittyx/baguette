@@ -13,9 +13,10 @@ import { modularWat } from "./wat-modules.ts";
 import ts from "typescript";
 import { nativeParameter, nativeVariable, nativeProperty, nativeFunction, nativeMethod, annotateCallable, annotateBinding } from "./ast.ts";
 import { assertCanonicalThistleSource } from "./source-contract.ts";
+import { planLocalExceptions, lowerLocalCatch } from "./local-exceptions.ts";
 
-/** Baguette 1.0.1: kernel-independent ahead-of-time TypeScript-to-WebAssembly compiler. */
-const BAGUETTE_VERSION = "1.0.1";
+/** Baguette 1.0.2: kernel-independent ahead-of-time TypeScript-to-WebAssembly compiler. */
+const BAGUETTE_VERSION = "1.0.2";
 const MANIFEST_SCHEMA = 3;
 
 interface BunResult { exitCode: number; stdout: Uint8Array; stderr: Uint8Array; }
@@ -240,7 +241,8 @@ const containsAwait = (node: ts.Node): boolean => {
   walk(node);
   return found;
 };
-const validateSource = (entry: SourceEntry): void => {
+const localExceptions = planLocalExceptions(sourceEntries.map(entry => entry.source), checker);
+const validateSource = (entry: SourceEntry): string[] => {
   const errors: BaguetteDiagnostic[] = [];
   const fail = (node: ts.Node, code: string, message: string, hint: string | null = null): void => { errors.push({ node, code, message, hint }); };
   const validateVariable = (name: ts.Identifier): void => {
@@ -294,8 +296,8 @@ const validateSource = (entry: SourceEntry): void => {
     if (ts.isYieldExpression(node) || ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node)) && Boolean(node.asteriskToken ?? null))) {
       fail(node, "BQ2101", "generators require a resumable iterator frame that Baguette does not yet lower", "Use async/await for scheduler suspension, or write an explicit iterator state object.");
     }
-    if (ts.isTryStatement(node) || ts.isThrowStatement(node)) {
-      fail(node, "BQ2201", "JavaScript exception semantics are not part of the native kernel profile", "Return a typed result, errno, tagged union or explicit trap code instead.");
+    if ((ts.isTryStatement(node) || ts.isThrowStatement(node)) && !localExceptions.has(node)) {
+      fail(node, "BQ2201", "Exception requires non-local unwinding, a caught value, finally or coroutine exception handling not yet lowered", "Use an explicit outcome only if it preserves the existing contract; the compiler will not erase exception behaviour.");
     }
     if (isExplicitAny(node)) {
       fail(node, "BQ1001", "`any` has no deterministic native memory shape", "Replace it with a concrete interface/class, a tagged union, or an opaque numeric handle. Baguette is an AOT compiler, not a JavaScript runtime.");
@@ -310,9 +312,12 @@ const validateSource = (entry: SourceEntry): void => {
     ts.forEachChild(node, walk);
   };
   walk(entry.source);
-  if (errors.length) throw new Error(`Baguette AOT validation failed for ${entry.path}:\n${errors.map(item => diagnosticLine(entry.source, item)).join("\n")}`);
+  return errors.map(item => diagnosticLine(entry.source, item));
 };
-for (const entry of sourceEntries) if (!intrinsicModules.has(entry.absolutePath)) validateSource(entry);
+const subsetDiagnostics = sourceEntries.filter(entry => !intrinsicModules.has(entry.absolutePath)).flatMap(validateSource);
+if (subsetDiagnostics.length) {
+  throw new Error(`Baguette AOT validation failed: ${subsetDiagnostics.length} diagnostic(s)\n${subsetDiagnostics.join("\n")}`);
+}
 
 const exported = (node: ts.Node): boolean => Boolean(ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword));
 const rawSymbolOf = (node: ts.Node): ts.Symbol | null => checker.getSymbolAtLocation(node) ?? null;
@@ -1611,6 +1616,9 @@ const lowerSource = (entry: SourceEntry): string => {
       return symbol ? abiSymbols.get(symbol) ?? (renamedSymbols.get(symbol) ?? null) : null;
     };
     visit = node => {
+      if (ts.isTryStatement(node) && localExceptions.has(node)) {
+        return lowerLocalCatch(ts.visitEachChild(node, visit, context), context);
+      }
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return [];
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && builtinNumber(node.expression)) {
         const argument = node.arguments[0] ?? null;
@@ -1934,7 +1942,7 @@ const buildOutputs = async (): Promise<void> => {
     inferredTypeMaterialisation: materialiseInferredTypes,
     asyncLowering,
     moduleFeatures: ["named and default imports", "namespace imports", "re-exports", "overload signature erasure", "native CFG coroutine lowering with generic frames, resumable switch labels, indexable for-of destructuring, arrows and instance methods"],
-    rejectedRuntimeFeatures: ["eval and Function", "runtime-computed imports", "generators", "JavaScript exception semantics", "undeclared JavaScript host globals", "any", "unknown without a concrete native shape", "for-in", "non-indexable for-of", "local async closure captures", "destructuring defaults and rest across suspension"],
+    rejectedRuntimeFeatures: ["eval and Function", "runtime-computed imports", "generators", "non-local exception propagation, catch bindings, finally and coroutine exceptions", "undeclared JavaScript host globals", "any", "unknown without a concrete native shape", "for-in", "non-indexable for-of", "local async closure captures", "destructuring defaults and rest across suspension"],
     sourceFiles: sourceEntries.map(entry => entry.path), sourceHash, loweredSourceHashes, abiFunctions, variants: serialisableVariants,
   }, null, 2)}\n`);
   console.log(`Baguette ${BAGUETTE_VERSION} generated native ${config.name ?? "Module"} WebAssembly from ${sourceEntries.length} TypeScript modules`);

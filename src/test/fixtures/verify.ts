@@ -14,6 +14,12 @@ async function verify(file: string, threaded: boolean): Promise<void> {
   const arithmetic = add as (left: number, right: number) => number;
   assert.equal(arithmetic(20, 22), 42);
   assert.equal(arithmetic(-3, 1.5), -1.5);
+  const localCatch = instance.exports.localCatch ?? null;
+  if (typeof localCatch !== "function") throw new Error("Missing local catch export");
+  const caught = localCatch as (value: number) => number;
+  assert.equal(caught(-1), 100);
+  assert.equal(caught(0), 42);
+  assert.equal(caught(5), 16);
 }
 
 for (const variant of ["fixture", "fixture-threads"]) {

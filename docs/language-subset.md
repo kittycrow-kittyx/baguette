@@ -15,3 +15,5 @@ ABI before the module is emitted.
 Run `--validate-only` when adopting new source constructs. Validation
 errors include the source location and should be fixed in the source
 rather than bypassed in generated output.
+
+Synchronous local catches with discarded literal payloads and statically closed primitive control flow lower to a native branch. Non-local unwinding, catch bindings, finally and asynchronous exception handling still produce BQ2201. The validator reports unsupported constructs throughout the linked graph.

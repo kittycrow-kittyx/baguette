@@ -29,12 +29,15 @@ jobs:
         run: bun run guards
 
       - name: Type-check transpiler
+        if: ${{ success() || failure() }}
         run: bun run check
 
       - name: Test source contracts
+        if: ${{ success() || failure() }}
         run: bun run test:source-contract
 
       - name: Test modular WAT emission
+        if: ${{ success() || failure() }}
         run: bun run test:wat-modules
 
   transpile:

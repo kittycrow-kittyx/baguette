@@ -14,3 +14,4 @@
 - [AST construction](modules/ast.md)
 - [Arithmetic fixture](modules/test/fixtures/main.md)
 - [Generated fixture validation](modules/test/fixtures/verify.md)
+- [Local exception lowering](modules/local-exceptions.md)
