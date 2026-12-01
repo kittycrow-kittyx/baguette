@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 32891)
+Total output lines: 1965
+
 #!/usr/bin/env bun
 
 import type { BaguetteConfig } from "./contracts.ts";
@@ -246,6 +249,9 @@ const validateSource = (entry: SourceEntry): string[] => {
   const errors: BaguetteDiagnostic[] = [];
   const fail = (node: ts.Node, code: string, message: string, hint: string | null = null): void => { errors.push({ node, code, message, hint }); };
   const validateVariable = (name: ts.Identifier): void => {
+    const declaration = name.parent;
+    if (ts.isVariableDeclaration(declaration) && ts.isCatchClause(declaration.parent) &&
+      localExceptions.has(declaration.parent.parent)) return;
     const inferred = checker.getTypeAtLocation(name);
     if (inferred.flags & ts.TypeFlags.Any) {
       fail(name, "BQ1001", `inferred type of ${name.text} is any and has no deterministic native memory shape`, "Add a concrete type annotation or replace the value with a tagged union or opaque handle.");
@@ -979,167 +985,7 @@ const lowerSource = (entry: SourceEntry): string => {
         }
         const declaration = required(awaitedDeclarations[0] ?? null, "awaitedDeclarations[0]");
         const initializer = declaration.initializer ?? null;
-        if (!ts.isIdentifier(declaration.name) || !initializer || !ts.isAwaitExpression(initializer)) return null;
-        return { awaitExpression: initializer, kind: "variable", target: declaration.name };
-      };
-      const awaitSyntax = (statement: ts.Statement): AwaitSyntax | null => {
-        if (ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression)) return { awaitExpression: statement.expression, kind: "expression", target: null };
-        if (ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression)
-          && statement.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isAwaitExpression(statement.expression.right))
-          return { awaitExpression: statement.expression.right, kind: "assignment", target: statement.expression.left };
-        if (ts.isVariableStatement(statement)) return variableAwaitSyntax(statement);
-        const value = ts.isReturnStatement(statement) ? statement.expression ?? null : null;
-        if (value && ts.isAwaitExpression(value)) return { awaitExpression: value, kind: "return", target: null };
-        return null;
-      };
-      const classifyAwait = (statement: ts.Statement): AsyncAwaitPoint | null => {
-        const syntax = awaitSyntax(statement);
-        if (!syntax) return null;
-        const { awaitExpression, kind, target } = syntax;
-        const awaited = awaitResult(awaitExpression);
-        const point: AsyncAwaitPoint = {
-          await: awaitExpression,
-          kind,
-          target,
-          captureField: null,
-          resultType: awaited.native,
-          resultVoid: awaited.isVoid,
-          field: `__bq_await_${awaitIndex++}`,
-        };
-        allAwaitPoints.push(point);
-        return point;
-      };
-      const collectAwaitPoints = (current: ts.Node): void => {
-        if (ts.isFunctionLike(current) && current !== node) return;
-        const point = ts.isStatement(current) ? classifyAwait(current) : null;
-        if (point && ts.isStatement(current)) awaitPoints.set(current, point);
-        ts.forEachChild(current, collectAwaitPoints);
-      };
-      collectAwaitPoints(body);
-
-      const sequenceAlwaysReturns = (statements: readonly ts.Statement[]): boolean => {
-        if (!statements.length) return false;
-        return statementAlwaysReturns(required(statements[statements.length - 1] ?? null, "statements[statements.length - 1]"));
-      };
-      const statementAlwaysReturns = (statement: ts.Statement): boolean => {
-        if (ts.isReturnStatement(statement)) return true;
-        if (ts.isBlock(statement)) return sequenceAlwaysReturns(statement.statements);
-        const alternative = ts.isIfStatement(statement) ? statement.elseStatement ?? null : null;
-        if (alternative && ts.isIfStatement(statement)) return statementAlwaysReturns(statement.thenStatement) && statementAlwaysReturns(alternative);
-        if (ts.isSwitchStatement(statement)) {
-          const hasDefault = statement.caseBlock.clauses.some(ts.isDefaultClause);
-          return hasDefault && statement.caseBlock.clauses.every(clause => sequenceAlwaysReturns(clause.statements));
-        }
-        return false;
-      };
-      if (!result.isVoid && !sequenceAlwaysReturns(body.statements)) {
-        const end = body.pos >= 0 ? body.getEnd() - 1 : node.getEnd() - 1;
-        throw new Error(`${lineAndColumn(source, end)}: BQ2005: non-void async function has a path without an explicit return`);
-      }
-
-      const frameIdentifier = ts.factory.createIdentifier("__bq_frame");
-      const taskAccess = (): ts.PropertyAccessExpression => ts.factory.createPropertyAccessExpression(frameIdentifier, "__bq_task");
-      const bindingAccess = (binding: AsyncFrameBinding): ts.PropertyAccessExpression => ts.factory.createPropertyAccessExpression(frameIdentifier, binding.field);
-      const receiverAccess = (): ts.PropertyAccessExpression => ts.factory.createPropertyAccessExpression(frameIdentifier, "__bq_this");
-      const frameReferenceVisitor: ts.Visitor<ts.Node, ts.Node> = current => {
-        if (ts.isFunctionLike(current)) return current;
-        if (unit.receiverType && current.kind === ts.SyntaxKind.ThisKeyword) return receiverAccess();
-        if (current.kind === ts.SyntaxKind.SuperKeyword) {
-          throw new Error(`${lineAndColumn(source, current.getStart(source))}: BQ2033: super access across async suspension needs an explicit base-receiver ABI`);
-        }
-        if (ts.isPrivateIdentifier(current)) {
-          throw new Error(`${lineAndColumn(source, current.getStart(source))}: BQ2034: ECMAScript private fields cannot be accessed from a native coroutine resume function\n  hint: Use a TypeScript private/protected field or explicit accessor method.`);
-        }
-        const symbol = ts.isShorthandPropertyAssignment(current) ? symbolOf(current.name) : ts.isIdentifier(current) ? symbolOf(current) : null;
-        const binding = symbol ? frameBindings.get(symbol) ?? null : null;
-        if (binding && ts.isShorthandPropertyAssignment(current)) return ts.factory.createPropertyAssignment(current.name.text, bindingAccess(binding));
-        if (binding && ts.isIdentifier(current)) return bindingAccess(binding);
-        return ts.visitEachChild(current, frameReferenceVisitor, context);
-      };
-      const rewrite = (current: ts.Expression): ts.Expression =>
-        ts.visitNode(ts.visitNode(current, frameReferenceVisitor, ts.isExpression), visit, ts.isExpression);
-      const rewriteStatement = (current: ts.Statement): ts.Statement =>
-        ts.visitNode(ts.visitNode(current, frameReferenceVisitor, ts.isStatement), visit, ts.isStatement);
-      const firstAwaitIn = (root: ts.Node): ts.AwaitExpression | null => {
-        let found: ts.AwaitExpression | null = null;
-        const scan = (current: ts.Node): void => {
-          if (found) return;
-          if (ts.isFunctionLike(current) && current !== root) return;
-          if (ts.isAwaitExpression(current)) { found = current; return; }
-          ts.forEachChild(current, scan);
-        };
-        scan(root);
-        return found;
-      };
-      const replaceNode = <T extends ts.Node>(root: ts.Node, target: ts.Node, replacement: ts.Expression, test: (node: ts.Node) => node is T): T => {
-        const replacer: ts.Visitor<ts.Node, ts.Node> = current => current === target ? replacement : ts.visitEachChild(current, replacer, context);
-        return ts.visitNode(root, replacer, test);
-      };
-      const literalOrStaticReference = (expression: ts.Expression): boolean => {
-        while (ts.isParenthesizedExpression(expression) || ts.isNonNullExpression(expression) || ts.isAsExpression(expression) || ts.isTypeAssertionExpression(expression)) expression = expression.expression;
-        if (ts.isIdentifier(expression) || expression.kind === ts.SyntaxKind.ThisKeyword || ts.isLiteralExpression(expression)) return true;
-        if (expression.kind === ts.SyntaxKind.TrueKeyword || expression.kind === ts.SyntaxKind.FalseKeyword || expression.kind === ts.SyntaxKind.NullKeyword) return true;
-        if (ts.isPropertyAccessExpression(expression)) return literalOrStaticReference(expression.expression);
-        return false;
-      };
-      const verifyBinaryAwait = (parent: ts.BinaryExpression, current: ts.Node, awaitExpression: ts.AwaitExpression): void => {
-        const shortCircuit = parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-          || parent.operatorToken.kind === ts.SyntaxKind.BarBarToken
-          || parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
-        if (shortCircuit && current === parent.right) {
-          throw new Error(`${lineAndColumn(source, awaitExpression.getStart(source))}: BQ2018: await after a short-circuit operand requires expression-value spilling`);
-        }
-        if (current === parent.right && !literalOrStaticReference(parent.left)) {
-          throw new Error(`${lineAndColumn(source, awaitExpression.getStart(source))}: BQ2018: an effectful expression is evaluated before this await\n  hint: Move the await into a temporary declaration so Baguette can preserve exact evaluation order.`);
-        }
-      };
-      const verifyCallAwait = (parent: ts.CallExpression | ts.NewExpression, current: ts.Node, awaitExpression: ts.AwaitExpression): void => {
-    
-        const args = parent.arguments ?? ts.factory.createNodeArray<ts.Expression>();
-        const argumentIndex = args.findIndex(item => item === current || item.pos <= current.pos && current.end <= item.end);
-        if (argumentIndex >= 0 && (!literalOrStaticReference(parent.expression) || args.slice(0, argumentIndex).some(item => !literalOrStaticReference(item)))) {
-            throw new Error(`${lineAndColumn(source, awaitExpression.getStart(source))}: BQ2018: an effectful call operand is evaluated before this await\n  hint: Split the preceding call operands into explicitly typed temporaries.`);
-        }
-      };
-      const assertAwaitEvaluationOrder = (awaitExpression: ts.AwaitExpression, root: ts.Node): void => {
-        const ancestry: ts.Node[] = [];
-        const findPath = (current: ts.Node): boolean => {
-          if (current === awaitExpression) { ancestry.push(current); return true; }
-          let found = false;
-          current.forEachChild(child => {
-            if (!found && findPath(child)) found = true;
-          });
-          if (found) ancestry.push(current);
-          return found;
-        };
-        if (!findPath(root)) throw new Error(`${lineAndColumn(source, awaitExpression.getStart(source))}: BQ2020: internal coroutine expression path could not be resolved`);
-        for (let index = 0; index + 1 < ancestry.length; index++) {
-          const current = required(ancestry[index] ?? null, "ancestry[index]");
-          const parent = required(ancestry[index + 1] ?? null, "ancestry[index + 1]");
-          if (ts.isBinaryExpression(parent)) verifyBinaryAwait(parent, current, awaitExpression);
-          if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) verifyCallAwait(parent, current, awaitExpression);
-          if (ts.isConditionalExpression(parent) && current !== parent.condition) {
-            throw new Error(`${lineAndColumn(source, awaitExpression.getStart(source))}: BQ2018: await inside a conditional branch requires condition-value spilling`);
-          }
-        }
-      };
-      const resolveAndReturn = (expression: ts.Expression | null = null): ts.Block => {
-        const args = expression ? [rewrite(expression)] : [];
-        return ts.factory.createBlock([
-          ts.factory.createExpressionStatement(ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(taskAccess(), "__bq_resolve"), [], args)),
-          ts.factory.createReturnStatement(),
-        ], true);
-      };
-      const rewriteReturnsVisitor: ts.Visitor<ts.Node, ts.Node> = current => {
-        if (ts.isFunctionLike(current)) return current;
-        if (ts.isReturnStatement(current) && !result.isVoid && !(current.expression ?? null)) throw new Error(`${lineAndColumn(source, current.getStart(source))}: BQ2011: non-void async return requires a value`);
-        if (ts.isReturnStatement(current)) return resolveAndReturn(current.expression ?? null);
-        return ts.visitEachChild(current, rewriteReturnsVisitor, context);
-      };
-      const requiredFrameBinding = (name: ts.Identifier, description: string): AsyncFrameBinding => {
-        const symbol = symbolOf(name);
-        const binding = symbol ? frameBindings.get(symbol) ?? null : null;
-        if (!binding) throw new Error(`${lineAndColumn(source, name.getStart(source))}: BQ2012: cannot find ${description} ${name.text}`);
+        if (!ts.isIdentifi…2891 tokens truncated…n(source, name.getStart(source))}: BQ2012: cannot find ${description} ${name.text}`);
         return binding;
       };
       const lowerVariables = (statement: ts.VariableStatement): readonly ts.Statement[] => {

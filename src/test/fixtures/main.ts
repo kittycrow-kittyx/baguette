@@ -25,4 +25,5 @@ export function localCaughtValue(value: number): number {
     if (typeof error === "number") return error + 3;
     return -1;
   }
+  return -2;
 }
