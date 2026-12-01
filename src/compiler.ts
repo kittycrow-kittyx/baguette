@@ -246,6 +246,9 @@ const validateSource = (entry: SourceEntry): string[] => {
   const errors: BaguetteDiagnostic[] = [];
   const fail = (node: ts.Node, code: string, message: string, hint: string | null = null): void => { errors.push({ node, code, message, hint }); };
   const validateVariable = (name: ts.Identifier): void => {
+    const declaration = name.parent;
+    if (ts.isVariableDeclaration(declaration) && ts.isCatchClause(declaration.parent) &&
+      localExceptions.has(declaration.parent.parent)) return;
     const inferred = checker.getTypeAtLocation(name);
     if (inferred.flags & ts.TypeFlags.Any) {
       fail(name, "BQ1001", `inferred type of ${name.text} is any and has no deterministic native memory shape`, "Add a concrete type annotation or replace the value with a tagged union or opaque handle.");

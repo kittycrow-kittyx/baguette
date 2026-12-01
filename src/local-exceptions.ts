@@ -62,8 +62,15 @@ function synchronousOwner(node: ts.Node): boolean {
 
 function closedCatch(node: ts.TryStatement, checker: ts.TypeChecker): boolean {
   const clause = node.catchClause ?? null;
-  return clause !== null && !(clause.variableDeclaration ?? null) && !(node.finallyBlock ?? null) &&
-    synchronousOwner(node) && node.tryBlock.statements.every(statement => localStatement(statement, checker));
+  const binding = clause ? clause.variableDeclaration ?? null : null;
+  if (binding && (!ts.isIdentifier(binding.name) || !numericThrows(node.tryBlock))) return false;
+  return clause !== null && !(node.finallyBlock ?? null) && synchronousOwner(node) &&
+    node.tryBlock.statements.every(statement => localStatement(statement, checker));
+}
+
+function numericThrows(node: ts.Node): boolean {
+  if (ts.isThrowStatement(node)) return ts.isNumericLiteral(node.expression);
+  return node.getChildren().every(numericThrows);
 }
 
 /** Select only catches whose entire exceptional control flow is statically contained. */
@@ -89,10 +96,12 @@ export function lowerLocalCatch(node: ts.TryStatement, context: ts.Transformatio
   const factory = context.factory;
   const clause = required(node.catchClause ?? null, "local catch clause");
   const caught = factory.createUniqueName("__bq_caught");
+  const binding = clause.variableDeclaration ?? null;
+  const payload = factory.createUniqueName("__bq_payload");
   const rewrite = (statement: ts.Node): ts.Node => {
     if (!ts.isThrowStatement(statement)) return ts.visitEachChild(statement, rewrite, context);
-    // The plan permits only discarded literals, with no observable evaluation.
     return factory.createBlock([
+      ...(binding ? [factory.createExpressionStatement(factory.createAssignment(payload, statement.expression))] : []),
       factory.createExpressionStatement(factory.createAssignment(caught, factory.createTrue())),
       factory.createBreakStatement()
     ], true);
@@ -100,9 +109,15 @@ export function lowerLocalCatch(node: ts.TryStatement, context: ts.Transformatio
   const body = ts.visitEachChild(node.tryBlock, rewrite, context);
   return factory.createBlock([
     factory.createVariableStatement([], factory.createVariableDeclarationList([
-      nativeVariable(caught, factory.createTypeReferenceNode("bool"), factory.createFalse())
+      nativeVariable(caught, factory.createTypeReferenceNode("bool"), factory.createFalse()),
+      ...(binding ? [nativeVariable(payload, factory.createTypeReferenceNode("f64"), factory.createNumericLiteral(0))] : [])
     ], ts.NodeFlags.Let)),
     factory.createDoStatement(body, factory.createFalse()),
-    factory.createIfStatement(caught, clause.block)
+    factory.createIfStatement(caught, binding ? factory.createBlock([
+      factory.createVariableStatement([], factory.createVariableDeclarationList([
+        nativeVariable(binding.name, factory.createTypeReferenceNode("f64"), payload)
+      ], ts.NodeFlags.Const)),
+      ...clause.block.statements
+    ], true) : clause.block)
   ], true);
 }

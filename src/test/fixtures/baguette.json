@@ -11,7 +11,8 @@
   "abi": {
     "exports": [
       "add",
-      "localCatch"
+      "localCatch",
+      "localCaughtValue"
     ],
     "tests": [
       {
@@ -42,6 +43,16 @@
           5
         ],
         "expected": 16
+      },
+      {
+        "function": "localCaughtValue",
+        "args": [-1],
+        "expected": 20
+      },
+      {
+        "function": "localCaughtValue",
+        "args": [5],
+        "expected": 6
       }
     ]
   },
