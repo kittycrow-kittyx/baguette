@@ -20,6 +20,11 @@ async function verify(file: string, threaded: boolean): Promise<void> {
   assert.equal(caught(-1), 100);
   assert.equal(caught(0), 42);
   assert.equal(caught(5), 16);
+  const localCaughtValue = instance.exports.localCaughtValue ?? null;
+  if (typeof localCaughtValue !== "function") throw new Error("Missing caught-value export");
+  const withValue = localCaughtValue as (value: number) => number;
+  assert.equal(withValue(-1), 20);
+  assert.equal(withValue(5), 6);
 }
 
 for (const variant of ["fixture", "fixture-threads"]) {

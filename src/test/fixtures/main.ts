@@ -15,3 +15,14 @@ export function localCatch(value: number): number {
   }
   return result + 1;
 }
+
+/** Preserve a numeric thrown value in a statically closed catch. */
+export function localCaughtValue(value: number): number {
+  try {
+    if (value < 0) throw 17;
+    return value + 1;
+  } catch (error) {
+    if (typeof error === "number") return error + 3;
+    return -1;
+  }
+}
