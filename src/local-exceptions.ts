@@ -62,7 +62,7 @@ function synchronousOwner(node: ts.Node): boolean {
 
 function closedCatch(node: ts.TryStatement, checker: ts.TypeChecker): boolean {
   const clause = node.catchClause ?? null;
-  const binding = clause?.variableDeclaration ?? null;
+  const binding = clause ? clause.variableDeclaration ?? null : null;
   if (binding && (!ts.isIdentifier(binding.name) || !numericThrows(node.tryBlock))) return false;
   return clause !== null && !(node.finallyBlock ?? null) && synchronousOwner(node) &&
     node.tryBlock.statements.every(statement => localStatement(statement, checker));
@@ -109,8 +109,8 @@ export function lowerLocalCatch(node: ts.TryStatement, context: ts.Transformatio
   const body = ts.visitEachChild(node.tryBlock, rewrite, context);
   return factory.createBlock([
     factory.createVariableStatement([], factory.createVariableDeclarationList([
-      nativeVariable(caught, factory.createTypeReferenceNode("bool"), factory.createFalse())
-      ,...(binding ? [nativeVariable(payload, factory.createTypeReferenceNode("f64"), factory.createNumericLiteral(0))] : [])
+      nativeVariable(caught, factory.createTypeReferenceNode("bool"), factory.createFalse()),
+      ...(binding ? [nativeVariable(payload, factory.createTypeReferenceNode("f64"), factory.createNumericLiteral(0))] : [])
     ], ts.NodeFlags.Let)),
     factory.createDoStatement(body, factory.createFalse()),
     factory.createIfStatement(caught, binding ? factory.createBlock([
